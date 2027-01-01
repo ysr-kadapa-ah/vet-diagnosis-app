@@ -1,4 +1,3 @@
-import base64
 from pathlib import Path
 
 import pandas as pd
@@ -6,7 +5,6 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 import engine
-import storage
 
 HERE = Path(__file__).parent
 TABLE = HERE / "disease_table.xlsx"
@@ -93,8 +91,7 @@ def test_new_disease_remove_and_bad_name(tmp_path):
 
 
 @pytest.fixture
-def app(tmp_path, monkeypatch):
-    monkeypatch.setattr(storage, "LOCAL_FILE", tmp_path / "cases.csv")
+def app():
     return AppTest.from_file(str(HERE / "app.py"), default_timeout=30).run()
 
 
@@ -108,72 +105,25 @@ def tick(app, start):
     raise AssertionError(start)
 
 
-def test_screen_full_case(app, tmp_path):
+def test_screen_full_case(app):
     assert not app.exception
     app.number_input(key="t0").set_value(105.2)
     for s in ["Off feed", "Superficial", "Ticks", "Pale"]:
         tick(app, s)
         app.run()
     assert not app.exception
-    assert app.expander[1].label.startswith("1. Theileriosis · 11 points")
-    [b for b in app.button if b.label == "Save case"][0].click().run()
-    assert not app.exception and app.success[0].value == "Case saved"
-    saved = storage.LocalStore().load()
-    assert len(saved) == 1 and saved.iloc[0]["app_top_3"].startswith("Theileriosis (11)")
-    assert app.number_input(key="t1").value is None
-    page = [p for p in app.button_group if p.value == "New case" or p.value == ["New case"]][0]
-    page.set_value("Saved cases" if isinstance(page.value, str) else ["Saved cases"]).run()
-    assert not app.exception and app.metric[0].value == "1"
-    app.selectbox[1].select("Theileriosis")
-    [b for b in app.button if b.label == "Save changes"][0].click().run()
-    assert not app.exception
-    assert storage.LocalStore().load().iloc[0]["final_diagnosis"] == "Theileriosis"
+    assert app.expander[0].label.startswith("1. Theileriosis · 11 points")
+    assert not any("save" in b.label.lower() for b in app.button)
+    app.number_input(key="w0").set_value(400)
+    app.number_input(key="d0").set_value(2.5)
+    app.number_input(key="s0").set_value(50).run()
+    assert app.metric[0].value == "20.0 mL"
+    app.button[0].click().run()
+    assert not app.exception and app.number_input(key="t1").value is None
+    assert not any("Theileriosis" in e.label for e in app.expander)
 
 
 def test_screen_anthrax_alert_with_one_sign(app):
     tick(app, "Sudden death")
     app.run()
     assert not app.exception and "DO NOT open the carcass" in app.error[0].value
-
-
-class Reply:
-    def __init__(self, code, body=None):
-        self.status_code, self._b = code, body
-
-    def json(self):
-        return self._b
-
-
-def test_github_store_creates_retries_and_never_doubles(monkeypatch):
-    state = {"raw": None, "sha": 0, "clash": 1}
-
-    def get(url, **k):
-        if not url.endswith("cases.csv"):
-            return Reply(200, {"private": state.get("private", True)})
-        if state["raw"] is None:
-            return Reply(404)
-        return Reply(200, {"content": state["raw"], "sha": str(state["sha"])})
-
-    def put(url, json, **k):
-        if state["clash"]:
-            state["clash"] -= 1
-            return Reply(409)
-        if state["raw"] is not None and json.get("sha") != str(state["sha"]):
-            return Reply(409)
-        state["raw"], state["sha"] = json["content"], state["sha"] + 1
-        return Reply(201)
-
-    monkeypatch.setattr(storage.requests, "get", get)
-    monkeypatch.setattr(storage.requests, "put", put)
-    s = storage.GitHubStore("t", "a/b")
-    for cid in ["1", "1", "2"]:
-        storage.add_case(s, {"case_id": cid, "notes": "తెలుగు, \"x\"\nline"})
-    assert list(s.load()["case_id"]) == ["1", "2"]
-    assert s.load().iloc[0]["notes"] == "తెలుగు, \"x\"\nline"
-    state["private"] = False
-    with pytest.raises(storage.SaveError, match="public"):
-        storage.add_case(s, {"case_id": "3"})
-    assert len(s.load()) == 2
-    monkeypatch.setattr(storage.requests, "get", lambda *a, **k: Reply(401))
-    with pytest.raises(storage.SaveError):
-        storage.add_case(s, {"case_id": "3"})

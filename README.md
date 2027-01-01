@@ -19,12 +19,7 @@ A new sign needs one row in **Sign scores**. No code change is needed.
 Rows marked **Remove** are hidden. The app says what is wrong if the names do not match.
 The app's banned-drug list and the anthrax alert are in `engine.py`, not in the Drug rules tab.
 
-## Where cases are saved
-
-- On your PC: `cases.csv` in this folder.
-- On Streamlit Cloud: in a separate **private** repo, never in this public one. Create a private repo
-  called `vet-cases` with a README, then fill the app secrets as in `.streamlit/secrets.toml.example`.
-  Without this, Streamlit Cloud deletes saved cases when it restarts.
+The app does not save cases.
 
 ## Test
 
