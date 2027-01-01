@@ -27,17 +27,20 @@ def show_disease(row):
         st.warning("Dose not verified. Use the product label.")
     if get("Cautions") and "RED ALERT" not in get("Cautions"):
         st.warning(get("Cautions"))
+    if "NOT checked against" in get("Source check, 31 Dec 2026"):
+        st.caption("Draft treatment: not checked against a source yet.")
     st.markdown(f"**Confirm by:** {get('Confirm by')}")
-    st.markdown(f"**Key signs:** {get('Key signs')}")
-    st.markdown(f"**Also look for:** {get('Supporting signs and history')}")
-    st.markdown(f"**Expected temperature:** {get('Temperature (°F)')}")
-    if get("Source check, 31 Dec 2026"):
-        st.caption(f"Source: {get('Source check, 31 Dec 2026')}")
     banned = engine.banned_in(row["Treatment line"], row["Dose, route, days"], row["Your correction"])
     for drug, rule in banned.items():
         st.error(f"{drug.capitalize()} is prohibited for animal use in India: {rule}")
-    if get("Your check").lower() != "correct":
-        st.caption("You have not marked this row Correct in the sheet yet.")
+    with st.expander("Signs, temperature and source"):
+        st.markdown(f"**Key signs:** {get('Key signs')}")
+        st.markdown(f"**Also look for:** {get('Supporting signs and history')}")
+        st.markdown(f"**Expected temperature:** {get('Temperature (°F)')}")
+        if get("Source check, 31 Dec 2026"):
+            st.caption(f"Source: {get('Source check, 31 Dec 2026')}")
+        if get("Your check").lower() != "correct":
+            st.caption("You have not marked this row Correct in the sheet yet.")
 
 
 def look_up(diseases):
@@ -91,12 +94,19 @@ def new_case(diseases, scores, groups):
     shown = results[:min(8, max(5, len(close)))]
     urgent = [r.disease for r in shown if "RED ALERT" in engine.text(diseases.loc[r.disease, "Cautions"])]
     if urgent:
-        st.error(f"**Rule these out first:** {', '.join(urgent)}. Open each one for its alert.")
-    for i, r in enumerate(shown):
-        with st.expander(f"{i + 1}. {r.disease} · {r.score} points · tap for treatment", expanded=(i == 0 and not alert)):
-            st.markdown("**Why:** " + ", ".join(r.reasons))
-            if r.against:
-                st.markdown("**Against:** " + ", ".join(r.against))
+        st.error(f"**Rule these out first:** {', '.join(urgent)}. Their alerts are in the boxes below.")
+    if shown:
+        with st.container(border=True):
+            st.markdown("#### Possible reasons")
+            for i, r in enumerate(shown, 1):
+                line = f"**{i}. {r.disease}** ({r.score} points)  \nFits: {', '.join(r.reasons)}"
+                if r.against:
+                    line += f"  \nAgainst: {', '.join(r.against)}"
+                st.markdown(line)
+        st.subheader("Treatment")
+    for i, r in enumerate(shown, 1):
+        with st.container(border=True):
+            st.markdown(f"#### {i}. {r.disease}")
             show_disease(diseases.loc[r.disease])
     if shown:
         st.caption("The list covers only the diseases in your table. Points show how well the signs fit, "

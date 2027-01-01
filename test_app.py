@@ -139,7 +139,10 @@ def test_screen_full_case(app):
         tick(app, s)
         app.run()
     assert not app.exception
-    assert app.expander[0].label.startswith("1. Theileriosis · 11 points")
+    shown = [m.value for m in app.markdown]
+    assert any(v.startswith("**1. Theileriosis** (11 points)") and "Ticks present" in v for v in shown)
+    assert "#### 1. Theileriosis" in shown and "#### 2. Babesiosis" in shown
+    assert sum(x.value.startswith("**Treatment:**") for x in app.success) >= 3
     assert not any("save" in b.label.lower() for b in app.button)
     app.number_input(key="w0").set_value(400)
     app.number_input(key="d0").set_value(2.5)
@@ -147,7 +150,7 @@ def test_screen_full_case(app):
     assert app.metric[0].value == "20.0 mL"
     app.button[0].click().run()
     assert not app.exception and app.number_input(key="t1").value is None
-    assert not any("Theileriosis" in e.label for e in app.expander)
+    assert not any("Theileriosis" in m.value for m in app.markdown)
 
 
 def test_screen_anthrax_alert_with_one_sign(app):
@@ -183,3 +186,12 @@ def test_every_disease_page_opens(app):
         app.selectbox(key="lookup").select(name).run()
         assert not app.exception, name
         assert any(x.value.startswith("**Treatment:** ") and len(x.value) > 20 for x in app.success), name
+
+
+def test_draft_note_is_visible_only_for_drafts(app):
+    def notes():
+        return any("Draft treatment" in c.value for c in app.caption)
+    app.selectbox(key="lookup").select("Ringworm").run()
+    assert notes()
+    app.selectbox(key="lookup").select("Milk fever").run()
+    assert not notes()
