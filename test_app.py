@@ -165,3 +165,21 @@ def test_screen_lists_red_alerts_first(app):
     app.run()
     assert not app.exception
     assert any("Rule these out first" in e.value and "Rabies" in e.value for e in app.error)
+
+
+def test_treatment_shows_from_lookup_and_from_one_sign(app):
+    app.selectbox(key="lookup").select("Choke").run()
+    assert not app.exception
+    assert any(x.value.startswith("**Treatment:**") for x in app.success)
+    app.selectbox(key="lookup").set_value(None).run()
+    assert not app.success
+    tick(app, "Cannot stand up")
+    app.run()
+    assert not app.exception and any("Treatment" in x.value for x in app.success)
+
+
+def test_every_disease_page_opens(app):
+    for name in diseases.index:
+        app.selectbox(key="lookup").select(name).run()
+        assert not app.exception, name
+        assert any(x.value.startswith("**Treatment:** ") and len(x.value) > 20 for x in app.success), name

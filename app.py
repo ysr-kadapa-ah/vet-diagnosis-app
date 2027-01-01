@@ -15,29 +15,38 @@ def load_table(changed_at):
 
 
 def show_disease(row):
-    get = lambda col: engine.text(row[col])
+    get = lambda col: engine.text(row.get(col))
     if "RED ALERT" in get("Cautions"):
         st.error(get("Cautions"))
     if get("Your correction"):
         st.info(f"**Your correction:** {get('Your correction')}")
-    st.markdown(f"**Expected temperature:** {get('Temperature (°F)')}")
-    st.markdown(f"**Key signs:** {get('Key signs')}")
-    st.markdown(f"**Also look for:** {get('Supporting signs and history')}")
-    st.markdown(f"**Confirm by:** {get('Confirm by')}")
-    st.markdown(f"**Treatment:** {get('Treatment line')}")
+    st.success(f"**Treatment:** {get('Treatment line')}")
     if get("Dose, route, days"):
-        st.markdown(f"**Dose:** {get('Dose, route, days')}")
+        st.success(f"**Dose:** {get('Dose, route, days')}")
     elif not get("Treatment line").lower().startswith(("no treatment", "no practical", "no satisfactory")):
         st.warning("Dose not verified. Use the product label.")
-    if engine.text(row.get("Source check, 31 Dec 2026")):
-        st.caption(f"Source: {engine.text(row['Source check, 31 Dec 2026'])}")
     if get("Cautions") and "RED ALERT" not in get("Cautions"):
         st.warning(get("Cautions"))
+    st.markdown(f"**Confirm by:** {get('Confirm by')}")
+    st.markdown(f"**Key signs:** {get('Key signs')}")
+    st.markdown(f"**Also look for:** {get('Supporting signs and history')}")
+    st.markdown(f"**Expected temperature:** {get('Temperature (°F)')}")
+    if get("Source check, 31 Dec 2026"):
+        st.caption(f"Source: {get('Source check, 31 Dec 2026')}")
     banned = engine.banned_in(row["Treatment line"], row["Dose, route, days"], row["Your correction"])
     for drug, rule in banned.items():
         st.error(f"{drug.capitalize()} is prohibited for animal use in India: {rule}")
     if get("Your check").lower() != "correct":
         st.caption("You have not marked this row Correct in the sheet yet.")
+
+
+def look_up(diseases):
+    name = st.selectbox("Know the disease? Pick it to see the treatment", sorted(diseases.index), index=None,
+                        placeholder="Type or choose a disease", key="lookup")
+    if name:
+        with st.container(border=True):
+            st.subheader(name)
+            show_disease(diseases.loc[name])
 
 
 def new_case(diseases, scores, groups):
@@ -68,11 +77,13 @@ def new_case(diseases, scores, groups):
     results = engine.rank(scores, signs, engine.fits_animal(diseases, animal))
     if temp is None:
         st.info("Enter the temperature for a better ranking.")
-    if len(ticked) < 2:
-        st.info("Tick at least 2 signs.")
+    if not ticked:
+        st.info("Tap the signs above. Likely diseases and their treatment will appear here.")
         results = []
     elif not results:
         st.info("No disease in the table fits these signs well. Examine further.")
+    if len(ticked) == 1 and results:
+        st.info("Only one sign is ticked. Add more signs for a reliable list.")
     close = engine.not_separated(results)
     if close:
         st.warning(f"Signs alone do not separate: {', '.join(close)}. Do the confirming tests.")
@@ -82,7 +93,7 @@ def new_case(diseases, scores, groups):
     if urgent:
         st.error(f"**Rule these out first:** {', '.join(urgent)}. Open each one for its alert.")
     for i, r in enumerate(shown):
-        with st.expander(f"{i + 1}. {r.disease} · {r.score} points", expanded=(i == 0 and not alert)):
+        with st.expander(f"{i + 1}. {r.disease} · {r.score} points · tap for treatment", expanded=(i == 0 and not alert)):
             st.markdown("**Why:** " + ", ".join(r.reasons))
             if r.against:
                 st.markdown("**Against:** " + ", ".join(r.against))
@@ -118,4 +129,6 @@ except engine.TableError as err:
     st.error(f"Please fix the disease table: {err}")
     st.stop()
 
+look_up(diseases)
+st.divider()
 new_case(diseases, scores, groups)
