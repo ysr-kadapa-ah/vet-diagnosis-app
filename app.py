@@ -29,7 +29,7 @@ def show_disease(row):
         st.markdown(f"**Dose:** {get('Dose, route, days')}")
     else:
         st.warning("Dose not verified. Use the product label.")
-    if "not checked" in engine.text(row.get("Source check, 31 Dec 2026")).lower():
+    if engine.text(row.get("Source check, 31 Dec 2026")):
         st.caption(f"Source: {engine.text(row['Source check, 31 Dec 2026'])}")
     if get("Cautions") and "RED ALERT" not in get("Cautions"):
         st.warning(get("Cautions"))
