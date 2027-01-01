@@ -52,13 +52,12 @@ def look_up(diseases):
             show_disease(diseases.loc[name])
 
 
-# Wide screens: reasons, signs, treatment side by side. Narrow screens: signs first, then the other two.
+# Wide screens: signs, reasons, treatment side by side. Narrow screens: one below the other in the same order.
 LAYOUT = """<style>
 .block-container {padding-top: 3rem;}
 @media (max-width: 900px) {
   div[data-testid="stHorizontalBlock"]:has(.st-key-signs_part) {flex-direction: column;}
   div[data-testid="stHorizontalBlock"]:has(.st-key-signs_part) > div[data-testid="stColumn"] {width: 100%; flex: 1 1 auto;}
-  div[data-testid="stColumn"]:has(.st-key-signs_part) {order: -1;}
 }
 </style>"""
 
@@ -126,7 +125,7 @@ def show_calculator(n):
 def new_case(diseases, scores, groups):
     n = st.session_state.setdefault("form_no", 0)   # a new number gives an empty form
     st.html(LAYOUT)
-    reasons_col, signs_col, treatment_col = st.columns([3, 4, 4], gap="medium")
+    signs_col, reasons_col, treatment_col = st.columns([4, 3, 4], gap="medium")
     with signs_col, st.container(key="signs_part"):
         st.subheader("Signs")
         animal, temp, ticked = enter_signs(scores, groups, n)
