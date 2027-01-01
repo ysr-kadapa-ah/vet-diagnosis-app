@@ -29,6 +29,8 @@ def show_disease(row):
         st.markdown(f"**Dose:** {get('Dose, route, days')}")
     else:
         st.warning("Dose not verified. Use the product label.")
+    if "not checked" in engine.text(row.get("Source check, 31 Dec 2026")).lower():
+        st.caption(f"Source: {engine.text(row['Source check, 31 Dec 2026'])}")
     if get("Cautions") and "RED ALERT" not in get("Cautions"):
         st.warning(get("Cautions"))
     banned = engine.banned_in(row["Treatment line"], row["Dose, route, days"], row["Your correction"])
@@ -38,16 +40,22 @@ def show_disease(row):
         st.caption("You have not marked this row Correct in the sheet yet.")
 
 
-def new_case(diseases, scores):
+def new_case(diseases, scores, groups):
     n = st.session_state.setdefault("form_no", 0)   # a new number gives an empty form
 
     left, right = st.columns(2)
-    left.selectbox("Animal", ["Cow", "Buffalo", "Calf", "Buffalo calf", "Bull or bullock"], key=f"sp{n}")
+    animal = left.selectbox("Animal", list(engine.ANIMALS), key=f"sp{n}")
     temp = right.number_input("Temperature (°F)", 90.0, 112.0, value=None, step=0.1, format="%.1f", key=f"t{n}")
 
+    all_groups = engine.grouped_signs(groups)
+    st.subheader("Main complaint")
+    chosen = st.pills("Choose one or more. Only the related signs are shown.",
+                      [g for g in all_groups if g != engine.ALWAYS_SHOWN], selection_mode="multi", key=f"mc{n}") or []
     st.subheader("Signs")
     ticked = []
-    for group, signs in engine.grouped_signs(scores).items():
+    for group, signs in all_groups.items():
+        if group != engine.ALWAYS_SHOWN and group not in chosen:
+            continue
         ticked += st.pills(group, signs, selection_mode="multi", key=f"{group}{n}") or []
     temp_sign = engine.temperature_sign(scores, temp)
     signs = ticked + ([temp_sign] if temp_sign else [])
@@ -57,7 +65,7 @@ def new_case(diseases, scores):
     if alert:
         st.error("**Suspect anthrax. DO NOT open the carcass.** Keep people, dogs and other animals away. "
                  "Report immediately. Take the smear only with full protection.", icon="🚨")
-    results = engine.rank(scores, signs)
+    results = engine.rank(scores, signs, engine.fits_animal(diseases, animal))
     if temp is None:
         st.info("Enter the temperature for a better ranking.")
     if len(ticked) < 2:
@@ -69,7 +77,10 @@ def new_case(diseases, scores):
     if close:
         st.warning(f"Signs alone do not separate: {', '.join(close)}. Do the confirming tests.")
 
-    shown = results[:max(5, len(close))]
+    shown = results[:min(8, max(5, len(close)))]
+    urgent = [r.disease for r in shown if "RED ALERT" in engine.text(diseases.loc[r.disease, "Cautions"])]
+    if urgent:
+        st.error(f"**Rule these out first:** {', '.join(urgent)}. Open each one for its alert.")
     for i, r in enumerate(shown):
         with st.expander(f"{i + 1}. {r.disease} · {r.score} points", expanded=(i == 0 and not alert)):
             st.markdown("**Why:** " + ", ".join(r.reasons))
@@ -99,7 +110,7 @@ def new_case(diseases, scores):
 st.title("Vet case helper")
 st.caption("Cattle and buffalo. Decision support for a veterinarian. Nothing you enter is saved.")
 try:
-    diseases, scores = load_table(TABLE.stat().st_mtime)
+    diseases, scores, groups = load_table(TABLE.stat().st_mtime)
 except FileNotFoundError:
     st.error("disease_table.xlsx is missing from the app folder.")
     st.stop()
@@ -107,4 +118,4 @@ except engine.TableError as err:
     st.error(f"Please fix the disease table: {err}")
     st.stop()
 
-new_case(diseases, scores)
+new_case(diseases, scores, groups)

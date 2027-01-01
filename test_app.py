@@ -8,16 +8,16 @@ import engine
 
 HERE = Path(__file__).parent
 TABLE = HERE / "disease_table.xlsx"
-diseases, scores = engine.load_table(TABLE)
+diseases, scores, groups = engine.load_table(TABLE)
 
 CASES = {
     "Simple indigestion": (101.5, ["Off feed", "Rumen movements", "Sudden milk", "Several"]),
     "Frothy bloat": (101.5, ["Left flank", "Froth", "Lush", "Noisy"]),
     "Free-gas bloat": (101.5, ["Left flank", "Gas released", "Rumen movements", "Noisy"]),
-    "Ruminal acidosis": (99, ["Off feed", "Rumen fluid", "Ate excess", "Watery"]),
+    "Ruminal acidosis": (99, ["Off feed", "Rumen fluid", "Ate excess", "Watery diarrhoea"]),
     "Rumen impaction": (101.5, ["Off feed", "Rumen firm", "Scanty", "Dry coarse"]),
     "Traumatic reticuloperitonitis (TRP)": (103.5, ["Off feed", "Sudden milk", "Grunt"]),
-    "Ketosis": (101.5, ["Sudden milk", "Refuses", "Calved", "Acetone"]),
+    "Ketosis": (101.5, ["Sudden milk", "Refuses", "Calved within 8", "Acetone"]),
     "Theileriosis": (105.2, ["Off feed", "Superficial", "Ticks", "Pale"]),
     "Babesiosis": (106, ["Off feed", "Coffee", "Ticks", "Yellow"]),
     "Anaplasmosis": (103.5, ["Off feed", "Pale", "Yellow", "Scanty"]),
@@ -54,10 +54,31 @@ def test_every_temperature_maps_to_one_sign():
     assert engine.temperature_sign(scores, None) is None
 
 
-def test_every_sign_can_be_ticked_once():
-    shown = [s for g in engine.grouped_signs(scores).values() for s in g]
+def top_signs(name, n=4):
+    """The strongest signs of a disease, with its usual temperature. Table order breaks ties."""
+    col = scores[name]
+    temp = [x for x in scores.index if groups[x] == "Temperature"]
+    ticks = col[[x for x in scores.index if x not in temp]]
+    best = ticks[ticks > 0].sort_values(ascending=False, kind="stable").head(n)
+    return list(best.index) + [col[temp].idxmax()]
+
+
+@pytest.mark.parametrize("name", list(diseases.index))
+def test_each_disease_ranks_first_on_its_own_signs(name):
+    applies = engine.text(diseases.loc[name, "Applies to"]).lower()
+    for animal, fits in engine.ANIMALS.items():
+        if applies in fits:
+            res = engine.rank(scores, top_signs(name), engine.fits_animal(diseases, animal))
+            assert res[0].disease == name, [(r.disease, r.score) for r in res[:3]]
+            assert len(res) == 1 or res[0].score > res[1].score, [(r.disease, r.score) for r in res[:3]]
+
+
+def test_groups_and_animals():
+    shown = [s for g in engine.grouped_signs(groups).values() for s in g]
     assert sorted(shown) == sorted(s for s in scores.index if not s.startswith("Temperature"))
-    assert "Other" not in engine.grouped_signs(scores)
+    assert "Milk fever" not in engine.fits_animal(diseases, "Bull or bullock")
+    assert "Urinary blockage" in engine.fits_animal(diseases, "Male calf")
+    assert "Calf scours" not in engine.fits_animal(diseases, "Cow")
 
 
 def test_banned_and_volume():
@@ -77,17 +98,21 @@ def write(path, d, s):
 
 def test_new_disease_remove_and_bad_name(tmp_path):
     d, s = pd.read_excel(TABLE, sheet_name="Diseases"), pd.read_excel(TABLE, sheet_name="Sign scores")
-    d2 = pd.concat([d, pd.DataFrame([{"Disease": "Milk fever", "Cautions": "x"}])], ignore_index=True)
+    d2 = pd.concat([d, pd.DataFrame([{"Disease": "New one", "Applies to": "All"}])], ignore_index=True)
     d2.loc[d2["Disease"] == "Ketosis", "Your check"] = "Remove"
-    s2 = pd.concat([s, pd.DataFrame([{"Sign": "Cold ears", "Ketosis": 0}])], ignore_index=True)
-    s2["Milk fever"] = [0] * len(s) + [3]
+    s2 = pd.concat([s, pd.DataFrame([{"Sign": "New sign", "Group": "Eye"}])], ignore_index=True)
+    s2["New one"] = [0] * len(s) + [3]
     write(tmp_path / "a.xlsx", d2, s2)
-    dd, ss = engine.load_table(tmp_path / "a.xlsx")
-    assert "Milk fever" in dd.index and "Ketosis" not in dd.index and "Ketosis" not in ss.columns
-    assert engine.grouped_signs(ss)["Other"] == ["Cold ears"]
+    dd, ss, gg = engine.load_table(tmp_path / "a.xlsx")
+    assert "New one" in dd.index and "Ketosis" not in dd.index and "Ketosis" not in ss.columns
+    assert "New sign" in engine.grouped_signs(gg)["Eye"]
     write(tmp_path / "b.xlsx", d2, s)
-    with pytest.raises(engine.TableError, match="Milk fever"):
+    with pytest.raises(engine.TableError, match="New one"):
         engine.load_table(tmp_path / "b.xlsx")
+    d2.loc[d2["Disease"] == "New one", "Applies to"] = "Goat"
+    write(tmp_path / "c.xlsx", d2, s2)
+    with pytest.raises(engine.TableError, match="Applies to"):
+        engine.load_table(tmp_path / "c.xlsx")
 
 
 @pytest.fixture
@@ -108,6 +133,8 @@ def tick(app, start):
 def test_screen_full_case(app):
     assert not app.exception
     app.number_input(key="t0").set_value(105.2)
+    tick(app, "Blood, skin and lymph nodes")
+    app.run()
     for s in ["Off feed", "Superficial", "Ticks", "Pale"]:
         tick(app, s)
         app.run()
@@ -127,3 +154,14 @@ def test_screen_anthrax_alert_with_one_sign(app):
     tick(app, "Sudden death")
     app.run()
     assert not app.exception and "DO NOT open the carcass" in app.error[0].value
+
+
+def test_screen_lists_red_alerts_first(app):
+    tick(app, "Nerves and behaviour")
+    app.run()
+    tick(app, "Changed or aggressive")
+    app.run()
+    tick(app, "Cannot swallow")
+    app.run()
+    assert not app.exception
+    assert any("Rule these out first" in e.value and "Rabies" in e.value for e in app.error)

@@ -29,15 +29,15 @@ BANNED = {
     "nitrofurazone": "S.O. 1158(E), 12 March 2025 (food-producing animals)",
 }
 
-GROUPS = {
-    "General": ["off feed", "milk drop", "several animals", "sudden death", "calved within", "refuses concentrate"],
-    "Rumen and dung": ["flank", "stomach tube", "rumen", "diarrhoea", "dung", "acetone"],
-    "Feed history": ["grain", "legume", "straw"],
-    "Blood, skin and lymph nodes": ["lymph", "ticks", "mucosa", "urine", "nodules"],
-    "Throat, mouth and breathing": ["throat", "breathing", "salivation", "blisters"],
-    "Legs, muscle and pain": ["muscle", "lameness", "grunt"],
+ALWAYS_SHOWN = "General"
+# Which "Applies to" values fit each animal in the app.
+ANIMALS = {
+    "Cow": {"all", "adult", "adult female"},
+    "Buffalo cow": {"all", "adult", "adult female"},
+    "Calf": {"all", "calf"},
+    "Male calf": {"all", "calf", "male"},
+    "Bull or bullock": {"all", "adult", "male"},
 }
-# Checked in this order, so "Mouth or foot blisters" or "Refuses concentrate" lands in one group only.
 
 
 class TableError(Exception):
@@ -72,7 +72,7 @@ def _match(short: str, full_names: list) -> str:
 
 
 def load_table(source):
-    """Return (diseases, scores). diseases is indexed by name; scores is signs x disease names."""
+    """Return (diseases, scores, groups). scores is signs x disease names; groups maps sign to group."""
     try:
         diseases = pd.read_excel(source, sheet_name=DISEASES_SHEET)
         scores = pd.read_excel(source, sheet_name=SCORES_SHEET)
@@ -81,7 +81,7 @@ def load_table(source):
 
     diseases.columns = [str(c).strip() for c in diseases.columns]
     need = ["Disease", "Your check", "Your correction", "Temperature (°F)", "Key signs",
-            "Supporting signs and history", "Confirm by", "Treatment line", "Dose, route, days", "Cautions"]
+            "Supporting signs and history", "Confirm by", "Treatment line", "Dose, route, days", "Cautions", "Applies to"]
     missing = [c for c in need if c not in diseases.columns]
     if missing:
         raise TableError(f'"{DISEASES_SHEET}" is missing columns: {", ".join(missing)}')
@@ -91,6 +91,10 @@ def load_table(source):
     if diseases["Disease"].duplicated().any():
         raise TableError("A disease name is repeated in the Diseases tab.")
     diseases = diseases.set_index("Disease")
+    known = set().union(*ANIMALS.values())
+    wrong = [d for d in diseases.index if text(diseases.loc[d, "Applies to"]).lower() not in known]
+    if wrong:
+        raise TableError(f'"Applies to" must be All, Adult, Adult female, Calf or Male for: {", ".join(wrong)}')
 
     scores = scores.rename(columns={scores.columns[0]: "Sign"})
     scores = scores[scores["Sign"].map(text) != ""].copy()
@@ -98,6 +102,9 @@ def load_table(source):
     if scores["Sign"].duplicated().any():
         raise TableError("A sign is repeated in the Sign scores tab.")
     scores = scores.set_index("Sign")
+    if "Group" not in scores.columns:
+        raise TableError(f'"{SCORES_SHEET}" needs a Group column.')
+    groups = {sign: text(g) or "Other" for sign, g in scores.pop("Group").items()}
     scores = scores.loc[:, [c for c in scores.columns if not str(c).startswith("Unnamed")]]
     scores.columns = [_match(str(c).strip(), list(diseases.index)) for c in scores.columns]
     if scores.columns.duplicated().any():
@@ -114,7 +121,7 @@ def load_table(source):
         raise TableError(f"No score column for: {', '.join(unscored)}")
 
     removed = diseases.index[diseases["Your check"].map(text).str.lower() == "remove"]
-    return diseases.drop(index=removed), scores.drop(columns=list(removed))
+    return diseases.drop(index=removed), scores.drop(columns=list(removed)), groups
 
 
 def find_sign(scores, start):
@@ -133,26 +140,22 @@ def temperature_sign(scores, temp_f):
     return find_sign(scores, TEMP_NORMAL)
 
 
-def grouped_signs(scores):
+def grouped_signs(groups):
     """Signs to tick, by group. Temperature signs are left out because the reading fills them."""
-    groups = {name: [] for name in GROUPS}
-    groups["Other"] = []
-    for sign in scores.index:
-        low = sign.lower()
-        if low.startswith("temperature"):
-            continue
-        for name, words in GROUPS.items():
-            if any(w in low for w in words):
-                groups[name].append(sign)
-                break
-        else:
-            groups["Other"].append(sign)
-    return {k: v for k, v in groups.items() if v}
+    out = {}
+    for sign, group in groups.items():
+        if group != "Temperature":
+            out.setdefault(group, []).append(sign)
+    return out
 
 
-def rank(scores, signs):
+def fits_animal(diseases, animal):
+    return [d for d in diseases.index if text(diseases.loc[d, "Applies to"]).lower() in ANIMALS[animal]]
+
+
+def rank(scores, signs, allowed=None):
     results = []
-    for disease in scores.columns:
+    for disease in (scores.columns if allowed is None else allowed):
         col = scores.loc[signs, disease]
         reasons = [s for s in col.sort_values(ascending=False, kind="stable").index if col[s] > 0]
         against = [s for s in col.index if col[s] < 0]
