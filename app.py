@@ -27,7 +27,7 @@ def show_disease(row):
     st.markdown(f"**Treatment:** {get('Treatment line')}")
     if get("Dose, route, days"):
         st.markdown(f"**Dose:** {get('Dose, route, days')}")
-    else:
+    elif not get("Treatment line").lower().startswith(("no treatment", "no practical", "no satisfactory")):
         st.warning("Dose not verified. Use the product label.")
     if engine.text(row.get("Source check, 31 Dec 2026")):
         st.caption(f"Source: {engine.text(row['Source check, 31 Dec 2026'])}")
