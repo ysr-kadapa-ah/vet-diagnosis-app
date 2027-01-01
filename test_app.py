@@ -191,7 +191,7 @@ def test_every_disease_page_opens(app):
 def test_draft_note_is_visible_only_for_drafts(app):
     def notes():
         return any("Draft treatment" in c.value for c in app.caption)
-    app.selectbox(key="lookup").select("Ringworm").run()
+    app.selectbox(key="lookup").select("Yoke gall").run()
     assert notes()
     app.selectbox(key="lookup").select("Milk fever").run()
     assert not notes()
