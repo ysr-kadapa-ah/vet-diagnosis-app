@@ -6,7 +6,7 @@ import engine
 
 TABLE = Path(__file__).parent / "disease_table.xlsx"
 
-st.set_page_config(page_title="Vet case helper", page_icon="🐄", layout="centered")
+st.set_page_config(page_title="Vet case helper", page_icon="🐄", layout="wide")
 
 
 @st.cache_data
@@ -52,66 +52,65 @@ def look_up(diseases):
             show_disease(diseases.loc[name])
 
 
-def new_case(diseases, scores, groups):
-    n = st.session_state.setdefault("form_no", 0)   # a new number gives an empty form
+# Wide screens: reasons, signs, treatment side by side. Narrow screens: signs first, then the other two.
+LAYOUT = """<style>
+.block-container {padding-top: 3rem;}
+@media (max-width: 900px) {
+  div[data-testid="stHorizontalBlock"]:has(.st-key-signs_part) {flex-direction: column;}
+  div[data-testid="stHorizontalBlock"]:has(.st-key-signs_part) > div[data-testid="stColumn"] {width: 100%; flex: 1 1 auto;}
+  div[data-testid="stColumn"]:has(.st-key-signs_part) {order: -1;}
+}
+</style>"""
 
+
+def enter_signs(scores, groups, n):
+    """The middle part. Returns animal, temperature and the signs ticked."""
     left, right = st.columns(2)
     animal = left.selectbox("Animal", list(engine.ANIMALS), key=f"sp{n}")
     temp = right.number_input("Temperature (°F)", 90.0, 112.0, value=None, step=0.1, format="%.1f", key=f"t{n}")
-
     all_groups = engine.grouped_signs(groups)
-    st.subheader("Main complaint")
-    chosen = st.pills("Choose one or more. Only the related signs are shown.",
+    chosen = st.pills("**Main complaint** (choose one or more to see related signs)",
                       [g for g in all_groups if g != engine.ALWAYS_SHOWN], selection_mode="multi", key=f"mc{n}") or []
-    st.subheader("Signs")
     ticked = []
     for group, signs in all_groups.items():
-        if group != engine.ALWAYS_SHOWN and group not in chosen:
-            continue
-        ticked += st.pills(group, signs, selection_mode="multi", key=f"{group}{n}") or []
-    temp_sign = engine.temperature_sign(scores, temp)
-    signs = ticked + ([temp_sign] if temp_sign else [])
+        if group == engine.ALWAYS_SHOWN or group in chosen:
+            ticked += st.pills(f"**{group}**", signs, selection_mode="multi", key=f"{group}{n}") or []
+    if st.button("Clear and start a new case", width="stretch"):
+        st.session_state["form_no"] = n + 1
+        st.rerun()
+    return animal, temp, ticked
 
-    st.subheader("Likely diseases")
-    alert = engine.anthrax_alert(signs)
+
+def show_reasons(diseases, results, shown, close, temp, ticked, alert):
     if alert:
         st.error("**Suspect anthrax. DO NOT open the carcass.** Keep people, dogs and other animals away. "
                  "Report immediately. Take the smear only with full protection.", icon="🚨")
-    results = engine.rank(scores, signs, engine.fits_animal(diseases, animal))
-    if temp is None:
-        st.info("Enter the temperature for a better ranking.")
     if not ticked:
-        st.info("Tap the signs above. Likely diseases and their treatment will appear here.")
-        results = []
-    elif not results:
-        st.info("No disease in the table fits these signs well. Examine further.")
-    if len(ticked) == 1 and results:
-        st.info("Only one sign is ticked. Add more signs for a reliable list.")
-    close = engine.not_separated(results)
-    if close:
-        st.warning(f"Signs alone do not separate: {', '.join(close)}. Do the confirming tests.")
-
-    shown = results[:min(8, max(5, len(close)))]
+        st.info("Tap the signs. Likely diseases will appear here.")
+        return
     urgent = [r.disease for r in shown if "RED ALERT" in engine.text(diseases.loc[r.disease, "Cautions"])]
     if urgent:
-        st.error(f"**Rule these out first:** {', '.join(urgent)}. Their alerts are in the boxes below.")
+        st.error(f"**Rule these out first:** {', '.join(urgent)}")
+    if close:
+        st.warning(f"Signs alone do not separate: {', '.join(close)}. Do the confirming tests.")
+    if not results:
+        st.info("No disease in the table fits these signs well. Examine further.")
+    if temp is None:
+        st.info("Enter the temperature for a better list.")
+    if len(ticked) == 1 and results:
+        st.info("Only one sign is ticked. Add more signs for a reliable list.")
     if shown:
         with st.container(border=True):
-            st.markdown("#### Possible reasons")
             for i, r in enumerate(shown, 1):
                 line = f"**{i}. {r.disease}** ({r.score} points)  \nFits: {', '.join(r.reasons)}"
                 if r.against:
                     line += f"  \nAgainst: {', '.join(r.against)}"
                 st.markdown(line)
-        st.subheader("Treatment")
-    for i, r in enumerate(shown, 1):
-        with st.container(border=True):
-            st.markdown(f"#### {i}. {r.disease}")
-            show_disease(diseases.loc[r.disease])
-    if shown:
         st.caption("The list covers only the diseases in your table. Points show how well the signs fit, "
                    "not the chance of the disease. You make the diagnosis.")
 
+
+def show_calculator(n):
     with st.expander("Injection volume calculator"):
         st.caption("Type the dose and strength from the label of the product in your hand, in the same unit.")
         weight = st.number_input("Body weight (kg)", 1.0, 1500.0, value=None, step=5.0, key=f"w{n}")
@@ -123,9 +122,33 @@ def new_case(diseases, scores, groups):
         else:
             st.caption("Needs the body weight, the dose and the strength.")
 
-    if st.button("Clear and start a new case", width="stretch"):
-        st.session_state["form_no"] = n + 1
-        st.rerun()
+
+def new_case(diseases, scores, groups):
+    n = st.session_state.setdefault("form_no", 0)   # a new number gives an empty form
+    st.html(LAYOUT)
+    reasons_col, signs_col, treatment_col = st.columns([3, 4, 4], gap="medium")
+    with signs_col, st.container(key="signs_part"):
+        st.subheader("Signs")
+        animal, temp, ticked = enter_signs(scores, groups, n)
+
+    temp_sign = engine.temperature_sign(scores, temp)
+    signs = ticked + ([temp_sign] if temp_sign else [])
+    results = engine.rank(scores, signs, engine.fits_animal(diseases, animal)) if ticked else []
+    close = engine.not_separated(results)
+    shown = results[:min(8, max(5, len(close)))]
+
+    with reasons_col:
+        st.subheader("Possible reasons")
+        show_reasons(diseases, results, shown, close, temp, ticked, engine.anthrax_alert(signs))
+    with treatment_col:
+        st.subheader("Treatment")
+        if not shown:
+            st.info("Treatment will appear here.")
+        for i, r in enumerate(shown, 1):
+            with st.container(border=True):
+                st.markdown(f"#### {i}. {r.disease}")
+                show_disease(diseases.loc[r.disease])
+        show_calculator(n)
 
 
 st.title("Vet case helper")
